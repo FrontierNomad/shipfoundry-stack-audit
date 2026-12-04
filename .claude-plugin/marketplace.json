@@ -1,0 +1,13 @@
+{
+  "name": "shipfoundry",
+  "description": "Free stack audit skill from ShipFoundry",
+  "owner": {"name": "ShipFoundry", "url": "https://shipfoundry.ai"},
+  "plugins": [
+    {
+      "name": "shipfoundry-stack-audit",
+      "source": "./",
+      "description": "Audit your repository's installed stack against upstream releases.",
+      "license": "MIT"
+    }
+  ]
+}

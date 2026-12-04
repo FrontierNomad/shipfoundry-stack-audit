@@ -1,0 +1,8 @@
+{
+  "name": "shipfoundry-stack-audit",
+  "version": "0.1.0",
+  "description": "Audit your repository's installed stack against upstream releases.",
+  "author": {"name": "ShipFoundry", "url": "https://shipfoundry.ai"},
+  "homepage": "https://shipfoundry.ai/check",
+  "license": "MIT"
+}

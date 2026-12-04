@@ -1,0 +1,4 @@
+.DS_Store
+stack-audit/
+!skills/stack-audit/
+node_modules/
