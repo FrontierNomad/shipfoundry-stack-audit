@@ -3,6 +3,7 @@ import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, posix, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { cliFailure } from './cli-error.mjs';
 import { npmSatisfies } from './semver.mjs';
 
 const exact = /^(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)(?=$|\(|_)/;
@@ -527,5 +528,8 @@ export function audit(root, selected = []) {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const [root = '.', ...scopes] = process.argv.slice(2);
   try { console.log(JSON.stringify(audit(root, scopes))); }
-  catch { console.error('Inventory failed. Check the repository root and workspace paths.'); process.exitCode = 1; }
+  catch (error) {
+    console.error(cliFailure(error, 'Inventory failed. Check the repository root and workspace paths.'));
+    process.exitCode = 1;
+  }
 }

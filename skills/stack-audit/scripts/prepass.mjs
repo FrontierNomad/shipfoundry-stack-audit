@@ -3,6 +3,7 @@ import { appendFileSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { cliFailure } from './cli-error.mjs';
 import { fetchPrimary } from './primary.mjs';
 import { approvedPlan, SERVICE_BASE, serviceOrigin, checkServiceLimit, recordServiceRequest } from './releases.mjs';
 import { npmSatisfies } from './semver.mjs';
@@ -109,12 +110,14 @@ async function concurrently(items, limit, run) {
 async function serviceLookup(plan, base, fetcher) {
   const origin = serviceOrigin(base);
   if (plan.origin && serviceOrigin(plan.origin) !== origin) throw new Error('The service origin differs from the reviewed plan.');
+  const packages = plan.packages.filter(({name}) => !/[A-Z]/.test(name));
+  if (!packages.length) return new Map();
   checkServiceLimit();
   let response;
   try {
     response = await fetcher(origin + mirrorUrl, {
       method: 'POST', headers: {'content-type': 'application/json'},
-      body: JSON.stringify({packages: plan.packages}), credentials: 'omit', redirect: 'error',
+      body: JSON.stringify({packages}), credentials: 'omit', redirect: 'error',
       signal: AbortSignal.timeout(30_000)
     });
   } catch {
@@ -417,8 +420,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       })));
     } else throw new Error('Use pins or check.');
   } catch (error) {
-    console.error(error.message.includes('HTTP 429') ? error.message :
-      'Prepass failed. Verify the mode, inventory, reviewed pairs and destination.');
+    console.error(cliFailure(error, 'Prepass failed. Verify the mode, inventory, reviewed pairs and destination.'));
     process.exitCode = 1;
   }
 }

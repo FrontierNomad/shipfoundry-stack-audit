@@ -3,8 +3,11 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
 
+import { cliFailure } from './cli-error.mjs';
+
 export const SERVICE_BASE = process.env.SHIPFOUNDRY_AUDIT_URL || 'https://shipfoundry.ai';
-const namePattern = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
+const namePattern = /^(?:@[A-Za-z0-9][A-Za-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const capital = /[A-Z]/;
 const number = '(?:0|[1-9][0-9]*)';
 const versionPattern = new RegExp('^' + [number, number, number].join('\\.') +
   '(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$');
@@ -18,7 +21,7 @@ export function packagesOnly(input) {
         typeof version !== 'string' || version.length > 128 || !versionPattern.test(version) ||
         !version.split(/[+-]/)[0].split('.').every((part) => Number.isSafeInteger(Number(part))) ||
         prerelease.split('.').some((part) => /^0[0-9]+$/.test(part))) {
-      throw new Error('Every submitted package needs a valid npm name and exact semantic version.');
+      throw new Error(`Every submitted package needs a valid npm name and exact semantic version: ${name}@${version}`);
     }
     unique.set(name + '@' + version, {name, version});
   }
@@ -127,6 +130,9 @@ export async function releaseData(input, {base = SERVICE_BASE, fetcher = fetch, 
       throw new Error('Use the cursor issued by the release index.');
     }
     const [target] = packagesOnly([fullText.package]);
+    if (capital.test(target.name)) {
+      throw new Error(`The service cannot fetch release notes for mixed-case package ${target.name}.`);
+    }
     if (!plan.packages.some(({name, version}) => name === target.name && version === target.version)) {
       throw new Error('Full text can only use a reviewed package pair.');
     }
@@ -137,7 +143,7 @@ export async function releaseData(input, {base = SERVICE_BASE, fetcher = fetch, 
   const ranges = new Map();
   let paginationBudget = 2;
   // Each batch has unique names because the range endpoint rejects duplicates.
-  let remaining = plan.core;
+  let remaining = plan.core.filter(({name}) => !capital.test(name));
   for (let pass = 0; pass < attempts && remaining.length; pass++) {
     const retry = [];
     while (remaining.length) {
@@ -183,8 +189,8 @@ export async function releaseData(input, {base = SERVICE_BASE, fetcher = fetch, 
     const results = [...ranges.values()];
     return {requests, ranges: results, coverage: summarizeReleaseCoverage(plan.core, results)};
   }
-  const body = {source:'packages', packages:plan.packages};
-  let check = await request('/api/check', body);
+  const body = {source:'packages', packages:plan.packages.filter(({name}) => !capital.test(name))};
+  let check = body.packages.length ? await request('/api/check', body) : null;
   if (!check?.stack) check = null;
   if (check?.pendingPackages?.length && check.coverageRefresh?.path === '/api/check') {
     await pause(3000);
@@ -195,6 +201,7 @@ export async function releaseData(input, {base = SERVICE_BASE, fetcher = fetch, 
   return {requests, check, ranges:rangeResults,
     uncovered: [...new Set([
       ...(check?.untrackedPackages ?? []),
+      ...plan.packages.filter(({name}) => capital.test(name)).map(({name}) => name),
       ...rangeResults.filter((entry) => entry.source === 'unavailable' || entry.pending).map((entry) => entry.name)
     ])],
     state: check ? 'complete' : rangeResults.length ? 'partial' : 'unavailable'};
@@ -220,8 +227,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       console.log(JSON.stringify(result));
     }
   } catch (error) {
-    console.error(error.message.includes('HTTP 429') ? error.message :
-      'Release helper failed. Check the approved plan, command and service origin.');
+    console.error(cliFailure(error, 'Release helper failed. Check the approved plan, command and service origin.'));
     process.exitCode = 1;
   }
 }

@@ -65,7 +65,9 @@ export function compatibilityTable(findings) {
 }
 
 export function compatibilityCoverage({ untraced, overLimit }) {
-  return `Compatibility: ${untraced.length} mismatches with no traced use in this repo and ${overLimit.length} beyond the ${compatibilityLimit}-row cap were left out.`;
+  const candidateCount = (groups) =>
+    new Set(groups.flatMap(({candidateIds}) => candidateIds ?? [])).size;
+  return `Compatibility: ${untraced.length} mismatches (${candidateCount(untraced)} candidate IDs) with no traced use in this repo and ${overLimit.length} beyond the ${compatibilityLimit}-row cap (${candidateCount(overLimit)} candidate IDs) were left out.`;
 }
 
 export function finalizeCompatibility(report, data, root) {

@@ -62,10 +62,12 @@ test('requires both release and local evidence for each short adoption block', (
   const item = `**${opportunity.title}** ${opportunity.publisherClaim} [Release entry](${releaseUrl})\n` +
     'The app registers a duplicate callback for failures at `cleanup.ts:25`.\n' +
     'Upgrade to 2.1.0 and delete the duplicate callback.\nCheck one successful cleanup.';
-  const complete = report.replace('1. Patch the parser.', '1. Patch the parser.\nWorth adopting: Remove duplicate cleanup.')
+  const complete = report.replace('1. Patch the parser.', '1. Patch the parser.\n2. Adopt Remove duplicate cleanup.')
     .replace(emptyAdoption, item);
   const findings = {...data, mode:'service', findings:[...data.findings, opportunity]};
   assert.deepEqual(checkReport(complete, findings, prepasses), []);
+  assert.deepEqual(checkReport(complete.replace('2. Adopt Remove duplicate cleanup.', 'Worth adopting: Remove duplicate cleanup.'),
+    findings, prepasses), []);
   assert.match(checkReport(complete.replace('cleanup.ts:25', 'cleanup.ts'), findings, prepasses).join('\n'), /repo file and line/);
   assert.match(checkReport(complete.replace(releaseUrl, 'https://example.org'), findings, prepasses).join('\n'), /specific release entry/);
   assert.match(checkReport(complete.replace(opportunity.publisherClaim, 'Better cleanup.'), findings, prepasses).join('\n'), /publisher claim on the first line/);
@@ -91,6 +93,14 @@ test('accounts for applied workspace peers in the findings or traced omissions',
   assert.doesNotMatch(checkReport(report, result, passes).join('\n'), /Applied workspace peer candidate/);
 });
 
+test('counts distinct candidate IDs covered by untraced groups and over-cap rows', () => {
+  const line = compatibilityCoverage({
+    untraced:[{id:'a', candidateIds:['one', 'two']}, {id:'b', candidateIds:['two', 'three']}, {id:'c'}],
+    overLimit:[{id:'d', candidateIds:['four', 'four']}, {id:'e', candidateIds:['four', 'five']}]
+  });
+  assert.equal(line, 'Compatibility: 3 mismatches (3 candidate IDs) with no traced use in this repo and 2 beyond the 30-row cap (2 candidate IDs) were left out.');
+});
+
 test('omits untraced compatibility proposals and renders rows up to the cap with one Coverage line', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'compatibility-test-'));
   t.after(() => rmSync(root, {recursive: true, force: true}));
@@ -114,6 +124,7 @@ test('omits untraced compatibility proposals and renders rows up to the cap with
   assert.deepEqual(kept.slice(0, 2), ['failure', 'shipped']);
   assert.deepEqual(result.data.coverage.compatibility.untraced.map(({id}) => id), ['lock-only', 'wrong-line']);
   assert.deepEqual(result.data.coverage.compatibility.overLimit.map(({id}) => id), ['tool-8', 'tool-9']);
+  assert.match(result.report, /Compatibility: 2 mismatches \(0 candidate IDs\) with no traced use in this repo and 2 beyond the 30-row cap \(0 candidate IDs\) were left out\./);
   assert.deepEqual(checkReport(result.report, result.data, prepasses), []);
   assert.match(checkReport(result.report.replace('app.ts:1', 'other.ts:1'), result.data, prepasses).join('\n'),
     /Use the finalized compatibility table/);

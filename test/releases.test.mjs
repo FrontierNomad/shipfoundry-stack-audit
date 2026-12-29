@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { approvedPlan, releaseData, summarizeReleaseCoverage } from '../skills/stack-audit/scripts/releases.mjs';
+import { approvedPlan, packagesOnly, releaseData, summarizeReleaseCoverage } from '../skills/stack-audit/scripts/releases.mjs';
 
 const react = {name:'react',version:'19.1.0'};
 const redis = {name:'redis',version:'5.0.0'};
+const jsonStream = {name:'JSONStream',version:'1.3.5'};
 
 test('strips local fields, rejects nonexact versions and requires reviewed core pairs', () => {
   assert.deepEqual(approvedPlan({packages:[{...react,path:'private.ts'},react],core:[react],secret:'ignore'}),
@@ -11,6 +12,100 @@ test('strips local fields, rejects nonexact versions and requires reviewed core 
   assert.throws(() => approvedPlan({packages:[react],core:[redis]}));
   assert.throws(() => approvedPlan({packages:[{...react,version:'^19.1.0'}],core:[]}));
   assert.throws(() => approvedPlan({packages:[{...react,version:'19.1.0-01'}],core:[]}));
+});
+
+test('accepts legacy mixed-case npm names and rejects other invalid names', () => {
+  assert.deepEqual(approvedPlan({packages:[jsonStream], core:[jsonStream]}),
+    {packages:[jsonStream], core:[jsonStream]});
+  assert.deepEqual(packagesOnly([{name:'@Scope/Package', version:'1.0.0'}]), [{name:'@Scope/Package', version:'1.0.0'}]);
+  for (const name of ['bad name', 'scope/package', 'https://example.com/pkg', '.hidden', '_hidden', 'a'.repeat(215)]) {
+    assert.throws(() => packagesOnly([{name, version:'1.0.0'}]), new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  }
+  assert.throws(() => packagesOnly([{name:'react', version:'^19.1.0'}]), /react@\^19\.1\.0/);
+});
+
+test('never sends mixed-case npm names to the service', async () => {
+  const calls = [];
+  const result = await releaseData({packages:[jsonStream, react], core:[jsonStream, react]}, {
+    base:'http://127.0.0.1:1234', pause:async () => {},
+    fetcher:async (url, options) => {
+      const path = new URL(url).pathname;
+      const body = JSON.parse(options.body);
+      calls.push({path, packages:body.packages});
+      if (path === '/api/check') {
+        return Response.json({stack:{trackedDependencies:1, untrackedDependencies:0, releasesByMonth:[]}});
+      }
+      return Response.json({packages:body.packages.map(({name, version}) => ({
+        name, installedVersion:version, entryIndex:[{firstLine:'Fix a quirk'}], coverageComplete:true
+      }))});
+    }
+  });
+  assert.deepEqual(calls, [
+    {path:'/api/release-range', packages:[react]},
+    {path:'/api/check', packages:[react]}
+  ]);
+  assert.deepEqual(result.uncovered, ['JSONStream']);
+});
+
+test('makes no request and spends no pause when only mixed-case packages are planned', async () => {
+  const calls = [];
+  const waits = [];
+  const options = {
+    base:'http://127.0.0.1:1234',
+    pause:async (delay) => waits.push(delay),
+    fetcher:async (url) => {
+      calls.push(new URL(url).pathname);
+      return Response.json({packages:[{name:react.name, installedVersion:react.version}]});
+    }
+  };
+  const plan = {packages:[jsonStream], core:[jsonStream]};
+  const full = await releaseData(plan, options);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(waits, []);
+  assert.deepEqual(full.requests, []);
+  assert.equal(full.state, 'unavailable');
+  const compact = await releaseData(plan, {...options, compact:true});
+  assert.deepEqual(calls, []);
+  assert.deepEqual(waits, []);
+  assert.deepEqual(compact.requests, []);
+  assert.deepEqual(compact.coverage,
+    [{name:'JSONStream', version:'1.3.5', status:'unavailable', pending:false, partial:false}]);
+});
+
+test('keeps mixed-case core coverage unavailable without retrying', async () => {
+  const calls = [];
+  const waits = [];
+  const result = await releaseData({packages:[jsonStream, react], core:[jsonStream, react]}, {
+    compact:true, base:'http://127.0.0.1:1234',
+    pause:async (delay) => waits.push(delay),
+    fetcher:async (_url, {body}) => {
+      const {packages} = JSON.parse(body);
+      calls.push(packages);
+      return Response.json({packages:packages.map(({name, version}) => ({
+        name, installedVersion:version, entryIndex:[{firstLine:'Fix a quirk'}], coverageComplete:true
+      }))});
+    }
+  });
+  assert.deepEqual(calls, [[react]]);
+  assert.deepEqual(waits, []);
+  assert.deepEqual(result.coverage, [
+    {name:'JSONStream', version:'1.3.5', status:'unavailable', pending:false, partial:false},
+    {name:'react', version:'19.1.0', status:'available', pending:false, partial:false}
+  ]);
+});
+
+test('rejects full-text and entry requests for mixed-case names before requesting', async () => {
+  const plan = {packages:[jsonStream], core:[jsonStream]};
+  let requests = 0;
+  const fetcher = async () => {
+    requests++;
+    return Response.json({packages:[]});
+  };
+  await assert.rejects(releaseData(plan, {fullText:{package:jsonStream}, fetcher}),
+    /mixed-case package JSONStream/);
+  await assert.rejects(releaseData(plan, {fullText:{package:jsonStream}, entryId:'a'.repeat(24), fetcher}),
+    /mixed-case package JSONStream/);
+  assert.equal(requests, 0);
 });
 
 test('sends only exact pairs, batches duplicate names and polls only pending core data before the check', async () => {

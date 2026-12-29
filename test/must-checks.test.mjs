@@ -171,6 +171,58 @@ test('uses local exact manifests and checks a transitive pair with an advisory',
   assert.equal(result.manifestGaps, 0);
 });
 
+test('queries public OSV for mixed-case packages in service mode without calling must-checks', async () => {
+  const mixed = {name:'JSONStream', version:'1.3.5'};
+  const serviceCalls = [];
+  const publicCalls = [];
+  const result = await runPrepass('.', {inventory:[mixed]}, {packages:[mixed], core:[]}, {
+    mode:'service',
+    fetcher:async (_url, request) => {
+      serviceCalls.push(JSON.parse(request.body));
+      return Response.json({packages:[]});
+    },
+    readJson:async (url, options) => {
+      publicCalls.push([url, options?.jsonBody]);
+      if (url.endsWith('/querybatch')) return {results:[{}]};
+      return null;
+    }
+  });
+  assert.deepEqual(serviceCalls, []);
+  assert.deepEqual(publicCalls, [['https://api.osv.dev/v1/querybatch', {queries:[
+    {package:{ecosystem:'npm', name:'JSONStream'}, version:'1.3.5'}
+  ]}]]);
+  assert.deepEqual(result.coverage.advisory, {covered_clean:1});
+});
+
+test('sends only service-safe pairs to must-checks while mixed-case pairs use OSV', async () => {
+  const mixed = {name:'JSONStream', version:'1.3.5'};
+  const react = {name:'react', version:'19.1.0'};
+  const serviceBodies = [];
+  const publicQueries = [];
+  await runPrepass('.', {inventory:[mixed, react]}, {packages:[mixed, react], core:[]}, {
+    mode:'service',
+    fetcher:async (_url, request) => {
+      const {packages} = JSON.parse(request.body);
+      serviceBodies.push(packages);
+      return Response.json({packages:packages.map((pair) => ({...pair,
+        advisory:{state:'covered_clean', matches:[]},
+        deprecation:{state:'covered_clean', matches:[]}
+      }))});
+    },
+    readJson:async (url, options) => {
+      if (url.endsWith('/querybatch')) {
+        publicQueries.push(options.jsonBody.queries);
+        return {results:options.jsonBody.queries.map(() => ({}))};
+      }
+      return null;
+    }
+  });
+  assert.deepEqual(serviceBodies, [[react]]);
+  assert.deepEqual(publicQueries, [[
+    {package:{ecosystem:'npm', name:'JSONStream'}, version:'1.3.5'}
+  ]]);
+});
+
 test('stops must-check processing on a service 429', async () => {
   const pair = {name:'sample', version:'1.0.0'};
   await assert.rejects(runPrepass('.', {inventory:[pair]}, {packages:[pair], core:[]}, {
